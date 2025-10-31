@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <color name="snap_orange">#F57C00</color>
+    <color name="cook_green">#388E3C</color>
+    <color name="button_stroke_color">#4E342E</color>
+</resources>

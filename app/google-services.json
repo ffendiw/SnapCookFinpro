@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "617232316943",
+    "project_id": "snapcook-42bae",
+    "storage_bucket": "snapcook-42bae.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:617232316943:android:f91e484501ee67a38dc17a",
+        "android_client_info": {
+          "package_name": "com.example.snapcook"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDykTSisGJwhghcH9ro94Ecpa9swetQIdk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
