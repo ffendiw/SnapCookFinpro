@@ -1,4 +1,4 @@
-package com.example.snapcook // Pastikan package Anda benar
+package com.example.snapcook
 
 import android.widget.Toast
 import androidx.compose.foundation.Image
@@ -10,7 +10,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush // Pastikan ini di-import
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -34,22 +33,20 @@ fun SignInScreen(navController: NavController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // --- PERUBAHAN DI SINI ---
-    // Warna background gradien didefinisikan kembali
-    val lightYellow = Color(0xFFF0F4C3)
-    val lightGreen = Color(0xFFE6EE9C)
+    // --- WARNA BARU KHUSUS SIGN IN ---
+    val signInRed = Color(0xFF990000)
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("sign in", color = Color.Black) },
+                title = { Text("sign in", color = Color.White) },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali", tint = Color.White)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = lightYellow // Warna TopBar
+                    containerColor = signInRed // Menggunakan warna 990000
                 )
             )
         }
@@ -57,9 +54,7 @@ fun SignInScreen(navController: NavController) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                // --- PERUBAHAN DI SINI ---
-                // Background gradien dikembalikan
-                .background(Brush.verticalGradient(listOf(lightYellow, lightGreen)))
+                .background(signInRed) // Background menggunakan warna 990000
                 .padding(paddingValues)
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -76,20 +71,25 @@ fun SignInScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Card putih sudah dihapus.
-            // Column ini sekarang langsung berisi form.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp), // Padding yang tadinya di dalam Card
+                    .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Form Email
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
-                    label = { Text("Email") },
-                    modifier = Modifier.fillMaxWidth()
+                    label = { Text("Email", color = Color.White) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = Color.White,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = Color.White
+                    )
                 )
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -97,9 +97,16 @@ fun SignInScreen(navController: NavController) {
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("Password") },
+                    label = { Text("Password", color = Color.White) },
                     visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = Color.White,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = Color.White
+                    )
                 )
                 Spacer(modifier = Modifier.height(24.dp))
 
@@ -113,7 +120,7 @@ fun SignInScreen(navController: NavController) {
                                     auth.signInWithEmailAndPassword(email, password).await()
                                     isLoading = false
                                     Toast.makeText(context, "Login berhasil!", Toast.LENGTH_SHORT).show()
-                                    navController.navigate("welcome") {
+                                    navController.navigate("home") {
                                         popUpTo(navController.graph.startDestinationId) { inclusive = true }
                                     }
                                 } catch (e: Exception) {
@@ -127,7 +134,7 @@ fun SignInScreen(navController: NavController) {
                     },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF37474F)
+                        containerColor = Color(0xFF212121)
                     )
                 ) {
                     if (isLoading) {
@@ -139,7 +146,7 @@ fun SignInScreen(navController: NavController) {
                 Spacer(modifier = Modifier.height(16.dp))
 
                 TextButton(onClick = { /* TODO: Logika Lupa Password */ }) {
-                    Text("Forgot password?")
+                    Text("Forgot password?", color = Color.White)
                 }
             }
         }
@@ -150,9 +157,8 @@ fun SignInScreen(navController: NavController) {
 @Composable
 fun SignInScreenPreview() {
     SnapcookTheme {
-        // --- PERUBAHAN DI SINI ---
-        // Menambahkan background gradien ke preview agar terlihat jelas
-        Box(modifier = Modifier.background(Brush.verticalGradient(listOf(Color(0xFFF0F4C3), Color(0xFFE6EE9C))))) {
+        // Preview dengan warna baru
+        Box(modifier = Modifier.background(Color(0xFF990000))) {
             SignInScreen(navController = rememberNavController())
         }
     }

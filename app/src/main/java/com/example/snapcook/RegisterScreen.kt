@@ -1,4 +1,4 @@
-package com.example.snapcook // Pastikan package Anda benar
+package com.example.snapcook
 
 import android.widget.Toast
 import androidx.compose.foundation.Image
@@ -10,8 +10,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -36,21 +34,20 @@ fun RegisterScreen(navController: NavController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // Warna background gradien
-    val lightYellow = Color(0xFFF0F4C3)
-    val lightGreen = Color(0xFFE6EE9C)
+    // --- WARNA BARU KHUSUS REGISTER ---
+    val registerRed = Color(0xFF990000)
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("register", color = Color.Black) },
+                title = { Text("register", color = Color.White) },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali", tint = Color.White)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = lightYellow
+                    containerColor = registerRed // Menggunakan warna 990000
                 )
             )
         }
@@ -58,8 +55,7 @@ fun RegisterScreen(navController: NavController) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                // Background gradien dikembalikan
-                .background(Brush.verticalGradient(listOf(lightYellow, lightGreen)))
+                .background(registerRed) // Background menggunakan warna 990000
                 .padding(paddingValues)
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -79,18 +75,22 @@ fun RegisterScreen(navController: NavController) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    // --- PERUBAHAN DI SINI ---
-                    // Modifier .border(...) telah dihapus
-                    // RoundedCornerShape dan BorderStroke juga tidak diperlukan lagi
-                    .padding(24.dp), // Padding ini tetap ada di dalam Column form
+                    .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Form Username
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = { Text("Username") },
-                    modifier = Modifier.fillMaxWidth()
+                    label = { Text("Username", color = Color.White) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = Color.White,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = Color.White
+                    )
                 )
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -98,8 +98,15 @@ fun RegisterScreen(navController: NavController) {
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
-                    label = { Text("Email") },
-                    modifier = Modifier.fillMaxWidth()
+                    label = { Text("Email", color = Color.White) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = Color.White,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = Color.White
+                    )
                 )
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -107,14 +114,21 @@ fun RegisterScreen(navController: NavController) {
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("Password") },
+                    label = { Text("Password", color = Color.White) },
                     visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = Color.White,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = Color.White
+                    )
                 )
                 Spacer(modifier = Modifier.height(16.dp))
 
                 TextButton(onClick = { /* TODO: Logika Lupa Password */ }) {
-                    Text("Forgot password?")
+                    Text("Forgot password?", color = Color.White)
                 }
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -125,7 +139,20 @@ fun RegisterScreen(navController: NavController) {
                             isLoading = true
                             scope.launch {
                                 try {
-                                    auth.createUserWithEmailAndPassword(email, password).await()
+                                    val authResult = auth.createUserWithEmailAndPassword(email, password).await()
+                                    val firebaseUser = authResult.user
+                                    if (firebaseUser != null) {
+                                        val userData = hashMapOf(
+                                            "username" to username,
+                                            "email" to email,
+                                            "uid" to firebaseUser.uid
+                                        )
+                                        com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                            .collection("users")
+                                            .document(firebaseUser.uid)
+                                            .set(userData)
+                                            .await()
+                                    }
                                     isLoading = false
                                     Toast.makeText(context, "Registrasi berhasil!", Toast.LENGTH_SHORT).show()
                                     navController.navigate("sign_in") {
@@ -142,7 +169,7 @@ fun RegisterScreen(navController: NavController) {
                     },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF37474F)
+                        containerColor = Color(0xFF212121)
                     )
                 ) {
                     if (isLoading) {
@@ -160,8 +187,8 @@ fun RegisterScreen(navController: NavController) {
 @Composable
 fun RegisterScreenPreview() {
     SnapcookTheme {
-        // Menambahkan background gradien ke preview agar terlihat jelas
-        Box(modifier = Modifier.background(Brush.verticalGradient(listOf(Color(0xFFF0F4C3), Color(0xFFE6EE9C))))) {
+        // Preview dengan warna baru
+        Box(modifier = Modifier.background(Color(0xFF990000))) {
             RegisterScreen(navController = rememberNavController())
         }
     }

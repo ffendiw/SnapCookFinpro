@@ -11,7 +11,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
@@ -32,71 +31,67 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             SnapcookTheme {
-                // Kita panggil Navigasi utama aplikasi
                 SnapcookAppNavigation()
             }
         }
     }
 }
 
-// ---------------------------------------------------
-// NAVIGASI UTAMA (Mesin Pindah Layar)
-// ---------------------------------------------------
-
 @Composable
 fun SnapcookAppNavigation() {
-    // 1. Buat NavController
     val navController = rememberNavController()
 
-    // 2. Buat NavHost (Daftar semua layar)
+    // NavHost mengatur perpindahan layar
     NavHost(navController = navController, startDestination = "welcome") {
 
-        // Layar Welcome
         composable("welcome") {
             WelcomeScreen(navController = navController)
         }
 
-        // Layar Sign In (Sekarang memanggil dari file lain)
         composable("sign_in") {
             SignInScreen(navController = navController)
         }
 
-        // Layar Register (Sekarang memanggil dari file lain)
         composable("register") {
             RegisterScreen(navController = navController)
+        }
+
+        composable("home") {
+            HomeScreen(navController = navController)
+        }
+
+        composable("profile") {
+            ProfileScreen(navController = navController)
+        }
+
+        composable("recipe_list") {
+            RecipeListScreen(navController = navController, autoFocusSearch = false)
+        }
+
+        composable("saved_recipes") {
+            SavedRecipesScreen(navController = navController)
         }
     }
 }
 
-
-// ---------------------------------------------------
-// 1. WELCOME SCREEN
-// ---------------------------------------------------
-
 @Composable
 fun WelcomeScreen(navController: NavController, modifier: Modifier = Modifier) {
-    // (Definisi warna...)
-    val lightBlue = Color(0xFF80DEEA)
-    val lightGreen = Color(0xFFA5D6A7)
+    // Definisi Warna
+    val deepRed = Color(0xFF8B0000)
     val snapOrange = Color(0xFFF57C00)
     val cookGreen = Color(0xFF388E3C)
-    val buttonStrokeColor = Color(0xFF4E342E)
-    val taglineColor = Color(0xFFF0F4C3)
+    val buttonStrokeColor = Color.White // Outline putih agar terlihat
+    val taglineColor = Color(0xFFE0E0E0) // Abu-abu terang
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(lightBlue, lightGreen)
-                )
-            ),
+            .background(deepRed), // Background merah
         contentAlignment = Alignment.Center
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-
             Image(
                 painter = painterResource(id = R.drawable.snapcook_logo),
                 contentDescription = "Snapcook Logo",
@@ -121,11 +116,10 @@ fun WelcomeScreen(navController: NavController, modifier: Modifier = Modifier) {
             )
             Spacer(modifier = Modifier.height(48.dp))
 
-            // Column untuk tombol (Sign in di atas)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Tombol Sign In (di atas)
+                // Tombol Sign In
                 OutlinedButton(
                     onClick = { navController.navigate("sign_in") },
                     modifier = Modifier.width(180.dp),
@@ -134,12 +128,12 @@ fun WelcomeScreen(navController: NavController, modifier: Modifier = Modifier) {
                         contentColor = buttonStrokeColor
                     )
                 ) {
-                    Text("Sign in")
+                    Text("Sign in", color = Color.White)
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Tombol Register (di bawah)
+                // Tombol Register
                 OutlinedButton(
                     onClick = { navController.navigate("register") },
                     modifier = Modifier.width(180.dp),
@@ -148,16 +142,25 @@ fun WelcomeScreen(navController: NavController, modifier: Modifier = Modifier) {
                         contentColor = buttonStrokeColor
                     )
                 ) {
-                    Text("Register")
+                    Text("Register", color = Color.White)
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                OutlinedButton(
+                    onClick = { navController.navigate("home") }, // Langsung ke Home
+                    modifier = Modifier.width(180.dp),
+                    border = BorderStroke(1.dp, buttonStrokeColor),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = buttonStrokeColor
+                    )
+                ) {
+                    Text("Guest Mode", color = Color.White)
                 }
             }
         }
     }
 }
-
-// ---------------------------------------------------
-// PREVIEW (Hanya untuk WelcomeScreen)
-// ---------------------------------------------------
 
 @Preview(showBackground = true)
 @Composable
