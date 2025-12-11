@@ -38,7 +38,8 @@ android {
     }
     buildFeatures {
         compose = true
-        viewBinding = true // Biarkan true jika kamu pakai, tapi Compose jarang butuh ini
+        viewBinding = true
+        mlModelBinding = true// Biarkan true jika kamu pakai, tapi Compose jarang butuh ini
     }
 }
 
@@ -66,6 +67,8 @@ dependencies {
     // --- ICON LENGKAP (Material Icons Extended) ---
     // Hapus duplikasi, pakai satu saja yang manual string ini:
     implementation("androidx.compose.material:material-icons-extended:1.7.5")
+    implementation(libs.tensorflow.lite.support)
+    implementation(libs.tensorflow.lite.metadata)
 
     // --- TESTING ---
     testImplementation(libs.junit)

@@ -6,5 +6,7 @@ data class Recipe(
     val description: String,
     val calories: String,
     val imageUrl: Int = R.drawable.snapcook_logo, // Default image
-    val ingredients: List<String> = emptyList() // <-- Tambahan baru ini wajib ada
+    val ingredients: List<String> = emptyList(), // <-- Tambahan baru ini wajib ada
+    val category: String = "",
+    val instructions: List<String> = emptyList()
 )

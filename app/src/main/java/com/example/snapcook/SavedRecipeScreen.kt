@@ -2,6 +2,7 @@ package com.example.snapcook
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -32,6 +34,9 @@ fun SavedRecipesScreen(navController: NavController) {
     val db = FirebaseFirestore.getInstance()
     val uid = FirebaseAuth.getInstance().currentUser?.uid
 
+    // TAMBAHAN 1: Butuh Context untuk mengubah String ke Gambar
+    val context = LocalContext.current
+
     // Load data saat layar dibuka
     LaunchedEffect(uid) {
         if (uid != null) {
@@ -40,12 +45,21 @@ fun SavedRecipesScreen(navController: NavController) {
                     if (snapshot != null) {
                         savedList.clear()
                         for (doc in snapshot.documents) {
+
+                            // TAMBAHAN 2: Logika Konversi Gambar (String -> Drawable ID)
+                            val imageName = doc.getString("imageUrl") ?: "snapcook_logo"
+                            val imageResId = context.resources.getIdentifier(imageName, "drawable", context.packageName)
+                            val finalImageId = if (imageResId != 0) imageResId else R.drawable.snapcook_logo
+
                             savedList.add(
                                 Recipe(
                                     id = doc.id,
                                     title = doc.getString("title") ?: "",
                                     description = doc.getString("description") ?: "",
-                                    calories = doc.getString("calories") ?: ""
+                                    calories = doc.getString("calories") ?: "",
+                                    imageUrl = finalImageId, // Masukkan ID gambar di sini
+                                    instructions = (doc.get("instructions") as? List<String>) ?: emptyList(),
+                                    category = doc.getString("category") ?: ""
                                 )
                             )
                         }
@@ -76,13 +90,19 @@ fun SavedRecipesScreen(navController: NavController) {
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     items(savedList) { recipe ->
-                        SavedRecipeItem(recipe) {
-                            // Hapus item
-                            if (uid != null) {
-                                db.collection("users").document(uid).collection("saved_recipes")
-                                    .document(recipe.id).delete()
+                        // Tambahkan onClick agar bisa masuk ke Detail saat diklik
+                        SavedRecipeItem(
+                            recipe = recipe,
+                            onClick = {
+                                navController.navigate("recipe_detail/${recipe.id}")
+                            },
+                            onDelete = {
+                                if (uid != null) {
+                                    db.collection("users").document(uid).collection("saved_recipes")
+                                        .document(recipe.id).delete()
+                                }
                             }
-                        }
+                        )
                     }
                 }
             }
@@ -91,11 +111,14 @@ fun SavedRecipesScreen(navController: NavController) {
 }
 
 @Composable
-fun SavedRecipeItem(recipe: Recipe, onDelete: () -> Unit) {
+fun SavedRecipeItem(recipe: Recipe, onClick: () -> Unit, onDelete: () -> Unit) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        modifier = Modifier.fillMaxWidth().height(100.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(100.dp)
+            .clickable { onClick() } // Agar bisa diklik
     ) {
         Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             Image(
@@ -105,7 +128,7 @@ fun SavedRecipeItem(recipe: Recipe, onDelete: () -> Unit) {
                 modifier = Modifier.size(100.dp).background(Color.Gray)
             )
             Column(modifier = Modifier.weight(1f).padding(12.dp)) {
-                Text(recipe.title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.Black)
+                Text(recipe.title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.Black, maxLines = 1)
                 Text(recipe.calories, fontSize = 12.sp, color = Color.Gray)
             }
             IconButton(onClick = onDelete) {
