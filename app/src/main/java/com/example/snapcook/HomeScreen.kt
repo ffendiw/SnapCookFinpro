@@ -569,7 +569,6 @@
 //    }
 //}
 
-
 package com.example.snapcook
 
 import android.graphics.Bitmap
@@ -607,11 +606,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
+import com.example.snapcook.ml.ModelUnquant
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.label.ImageLabeling
-import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
+import org.tensorflow.lite.DataType
+import org.tensorflow.lite.support.common.ops.NormalizeOp
+import org.tensorflow.lite.support.image.ImageProcessor
+import org.tensorflow.lite.support.image.TensorImage
+import org.tensorflow.lite.support.image.ops.ResizeOp
 
 @Composable
 fun HomeScreen(navController: NavController) {
@@ -619,12 +621,13 @@ fun HomeScreen(navController: NavController) {
     val context = LocalContext.current
     val db = FirebaseFirestore.getInstance()
 
-    // --- STATE DATA ---
-    var detectedIngredients by remember { mutableStateOf<List<String>>(emptyList()) }
-    var showIngredientResult by remember { mutableStateOf(false) }
+    // --- STATE KERANJANG ---
+    var basketIngredients by remember { mutableStateOf<List<String>>(emptyList()) }
+    var currentDetectedItem by remember { mutableStateOf("") }
+
+    var showScanOverlay by remember { mutableStateOf(false) }
     var showRecipeRecommendations by remember { mutableStateOf(false) }
 
-    // Data Resep dari Firebase
     var allRecipes by remember { mutableStateOf<List<Recipe>>(emptyList()) }
     var recommendedRecipes by remember { mutableStateOf<List<Recipe>>(emptyList()) }
 
@@ -633,11 +636,9 @@ fun HomeScreen(navController: NavController) {
 
     // --- 1. AMBIL DATA DARI FIREBASE ---
     LaunchedEffect(Unit) {
-        db.collection("recipes")
-            .get()
+        db.collection("recipes").get()
             .addOnSuccessListener { result ->
                 val recipes = result.documents.map { doc ->
-                    // LOGIKA KONVERSI: Teks Database -> Gambar Drawable
                     val imageName = doc.getString("imageUrl") ?: "snapcook_logo"
                     val imageResId = context.resources.getIdentifier(imageName, "drawable", context.packageName)
                     val finalImageId = if (imageResId != 0) imageResId else R.drawable.snapcook_logo
@@ -648,59 +649,71 @@ fun HomeScreen(navController: NavController) {
                         description = doc.getString("description") ?: "",
                         calories = doc.getString("calories") ?: "0 kcal",
                         imageUrl = finalImageId,
-                        ingredients = (doc.get("ingredients") as? List<String>) ?: emptyList()
+                        ingredients = (doc.get("ingredients") as? List<String>) ?: emptyList(),
+                        instructions = (doc.get("instructions") as? List<String>) ?: emptyList(),
+                        category = doc.getString("category") ?: ""
                     )
                 }
                 allRecipes = recipes
                 isFetchingData = false
             }
-            .addOnFailureListener {
-                Toast.makeText(context, "Gagal ambil data", Toast.LENGTH_SHORT).show()
-                isFetchingData = false
-            }
     }
 
-    // --- 2. FUNGSI KAMERA PINTAR (ML KIT) ---
+    // --- 2. FUNGSI KAMERA (TFLITE) ---
     fun analyzeImage(bitmap: Bitmap) {
         isLoadingML = true
-        val image = InputImage.fromBitmap(bitmap, 0)
-        val options = ImageLabelerOptions.Builder().setConfidenceThreshold(0.15f).build()
-        val labeler = ImageLabeling.getClient(options)
+        try {
+            val model = ModelUnquant.newInstance(context)
+            val imageProcessor = ImageProcessor.Builder()
+                .add(ResizeOp(224, 224, ResizeOp.ResizeMethod.BILINEAR))
+                .add(NormalizeOp(0f, 255f))
+                .build()
 
-        // KAMUS TRANSLATE (Inggris -> Indonesia)
-        val smartMapping = mapOf(
-            "poultry" to "Ayam", "chicken" to "Ayam", "hen" to "Ayam",
-            "meat" to "Daging", "beef" to "Sapi",
-            "seafood" to "Ikan", "fish" to "Ikan",
-            "vegetable" to "Sayuran", "fruit" to "Buah",
-            "egg" to "Telur", "dairy" to "Susu",
-            "rice" to "Nasi", "bread" to "Roti",
-            "corn" to "Jagung", "spinach" to "Bayam/Sayur Hijau",
-            "banana" to "Pisang", "carrot" to "Wortel"
-        )
+            var tensorImage = TensorImage(DataType.FLOAT32)
+            tensorImage.load(bitmap)
+            tensorImage = imageProcessor.process(tensorImage)
 
-        labeler.process(image)
-            .addOnSuccessListener { labels ->
-                val rawResults = labels.map { it.text.lowercase() }
+            val outputs = model.process(tensorImage.tensorBuffer)
+            val outputBuffer = outputs.outputFeature0AsTensorBuffer
+            val scores = outputBuffer.floatArray
 
-                // Filter & Translate
-                val foundIngredients = rawResults.mapNotNull { detected ->
-                    smartMapping.entries.find { (key, _) -> detected.contains(key) }?.value
-                }.distinct()
+            // === DAFTAR LABEL ===
+            val myLabels = listOf(
+                "Telur", "Tomat", "Telur Kampung", "Cabai Merah Besar",
+                "Buah Pir", "Ayam", "Selada", "Kosong"
+            )
 
-                detectedIngredients = if (foundIngredients.isEmpty() && rawResults.contains("food")) {
-                    listOf("Makanan Umum")
-                } else {
-                    foundIngredients
+            var maxScore = 0f
+            var maxIndex = -1
+            for (i in scores.indices) {
+                if (scores[i] > maxScore) { maxScore = scores[i]; maxIndex = i }
+            }
+
+            if (maxIndex != -1 && maxIndex < myLabels.size) {
+                var label = myLabels[maxIndex]
+
+                // TRIK: Jika AI deteksi Telur Kampung, anggap saja Telur
+                if (label.equals("Telur Kampung", ignoreCase = true)) {
+                    label = "Telur"
                 }
 
-                isLoadingML = false
-                showIngredientResult = true
+                if (maxScore > 0.45f && !label.equals("Kosong", ignoreCase = true)) {
+                    currentDetectedItem = label
+                } else {
+                    currentDetectedItem = "Tidak Dikenal"
+                }
+            } else {
+                currentDetectedItem = "Gagal Deteksi"
             }
-            .addOnFailureListener {
-                isLoadingML = false
-                Toast.makeText(context, "Gagal scan: ${it.message}", Toast.LENGTH_SHORT).show()
-            }
+
+            model.close()
+            isLoadingML = false
+            showScanOverlay = true
+
+        } catch (e: Exception) {
+            isLoadingML = false
+            Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     val cameraLauncher = rememberLauncherForActivityResult(
@@ -709,7 +722,6 @@ fun HomeScreen(navController: NavController) {
         if (bitmap != null) analyzeImage(bitmap)
     }
 
-    // --- UI DISPLAY ---
     val deepRed = Color(0xFF990000)
     val searchBarColor = Color(0xFF752828)
     val iconYellow = Color(0xFFFFC107)
@@ -723,13 +735,14 @@ fun HomeScreen(navController: NavController) {
                     .padding(horizontal = 24.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                // ... Header ...
                 Spacer(modifier = Modifier.height(16.dp))
+                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    // --- PERBAIKAN DI SINI ---
                     Box(modifier = Modifier.weight(1f).height(50.dp)) {
                         TextField(
                             value = "", onValueChange = {},
@@ -739,15 +752,31 @@ fun HomeScreen(navController: NavController) {
                                 focusedContainerColor = searchBarColor,
                                 unfocusedContainerColor = searchBarColor,
                                 focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledContainerColor = searchBarColor,
+                                disabledTextColor = Color.White,
+                                disabledPlaceholderColor = Color.LightGray
                             ),
                             trailingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color.LightGray) },
-                            readOnly = true
+                            readOnly = true,
+                            enabled = false
+                        )
+
+                        // OVERLAY KLIK (Sekarang ada di dalam Box yang benar)
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable { navController.navigate("recipe_list?autoFocus=true") }
                         )
                     }
+                    // -------------------------
+
                     Spacer(modifier = Modifier.width(16.dp))
                     Box(
-                        modifier = Modifier.size(50.dp).clip(CircleShape).background(Color.White)
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
                             .clickable { showProfile = true },
                         contentAlignment = Alignment.Center
                     ) { Icon(Icons.Default.Person, contentDescription = null, tint = Color.Black) }
@@ -755,70 +784,118 @@ fun HomeScreen(navController: NavController) {
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // --- MENU ---
+                // Menu
                 Text("Menu", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(16.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    // DI SINI ERRORNYA SEBELUMNYA KARENA MenuButton HILANG
                     MenuButton(Icons.Default.Restaurant, iconYellow) { navController.navigate("recipe_list") }
                     MenuButton(Icons.Outlined.BookmarkBorder, iconYellow) { navController.navigate("saved_recipes") }
                     MenuButton(Icons.Default.CameraAlt, iconYellow) {
+                        basketIngredients = emptyList() // Reset keranjang
                         try { cameraLauncher.launch(null) } catch (e: Exception) { }
                     }
-                    MenuButton(Icons.Default.AccessTime, iconYellow) {}
+                    MenuButton(Icons.Default.AccessTime, iconYellow) {
+                        navController.navigate("history")
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // --- REKOMENDASI (DARI DATABASE) ---
+                // --- REKOMENDASI (KLIK AKTIF) ---
                 Text("Recommendation", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(16.dp))
-
                 if (isFetchingData) {
                     CircularProgressIndicator(color = Color.White)
                 } else {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        items(allRecipes.take(3)) { recipe -> FoodCard(recipe) }
+                        items(allRecipes.take(3)) { recipe ->
+                            FoodCard(
+                                recipe = recipe,
+                                onClick = {
+                                    addToHistory(recipe, context)
+                                    navController.navigate("recipe_detail/${recipe.id}")
+                                }
+                            )
+                        }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))
 
+                // --- VIRAL FOOD (KLIK AKTIF) ---
                 Text("Viral Food", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(16.dp))
                 if (!isFetchingData) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        items(allRecipes.takeLast(3)) { recipe -> FoodCard(recipe) }
+                        items(allRecipes.takeLast(3)) { recipe ->
+                            FoodCard(
+                                recipe = recipe,
+                                onClick = {
+                                    addToHistory(recipe, context)
+                                    navController.navigate("recipe_detail/${recipe.id}")
+                                }
+                            )
+                        }
                     }
                 }
-
                 Spacer(modifier = Modifier.height(100.dp))
             }
         }
 
         // --- OVERLAYS ---
         if (isLoadingML) {
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(0.5f)), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = iconYellow)
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(0.7f)), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = iconYellow)
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text("Sedang menganalisa...", color = Color.White)
+                }
             }
         }
 
-        if (showIngredientResult) {
-            IngredientResultOverlay(
-                ingredients = detectedIngredients,
-                onDismiss = { showIngredientResult = false },
-                onGetRecommendation = {
-                    val results = allRecipes.filter { recipe ->
-                        val recipeIngreds = recipe.ingredients.map { it.lowercase() }
-                        val detectedIngreds = detectedIngredients.map { it.lowercase() }
-                        recipeIngreds.any { rItem ->
-                            detectedIngreds.any { dItem -> rItem.contains(dItem, ignoreCase = true) || dItem.contains(rItem, ignoreCase = true) }
+        if (showScanOverlay) {
+            ScanResultOverlay(
+                detectedItem = currentDetectedItem,
+                currentBasket = basketIngredients,
+                onAddItem = {
+                    if (currentDetectedItem != "Tidak Dikenal" && currentDetectedItem != "Gagal Deteksi") {
+                        if (!basketIngredients.contains(currentDetectedItem)) {
+                            basketIngredients = basketIngredients + currentDetectedItem
                         }
                     }
-                    recommendedRecipes = if (results.isNotEmpty()) results else allRecipes.take(2)
-                    showIngredientResult = false
+                },
+                onRemoveItem = { item -> basketIngredients = basketIngredients - item },
+                onScanAgain = { try { cameraLauncher.launch(null) } catch (e: Exception) { } },
+                onGetRecommendation = {
+                    val translationMap = mapOf(
+                        "ayam" to "chicken", "telur" to "egg", "telur kampung" to "egg",
+                        "tomat" to "tomato", "wortel" to "carrot", "bayam" to "spinach",
+                        "selada" to "lettuce", "buah pir" to "pear", "cabai merah besar" to "chili"
+                    )
+
+                    val results = allRecipes.map { recipe ->
+                        val matchCount = basketIngredients.count { userItem ->
+                            val keywordIndo = userItem.lowercase()
+                            val keywordEng = translationMap[keywordIndo] ?: keywordIndo
+
+                            val isIngredientMatch = recipe.ingredients.any { dbIngredient ->
+                                dbIngredient.contains(keywordIndo, ignoreCase = true) ||
+                                        dbIngredient.contains(keywordEng, ignoreCase = true)
+                            }
+                            val isTitleMatch = recipe.title.contains(keywordIndo, ignoreCase = true)
+                            isIngredientMatch || isTitleMatch
+                        }
+                        Pair(recipe, matchCount)
+                    }
+                        .filter { it.second > 0 }
+                        .sortedByDescending { it.second }
+                        .map { it.first }
+
+                    recommendedRecipes = results
+                    showScanOverlay = false
                     showRecipeRecommendations = true
-                }
+                },
+                onDismiss = { showScanOverlay = false }
             )
         }
 
@@ -827,7 +904,11 @@ fun HomeScreen(navController: NavController) {
                 recipes = recommendedRecipes,
                 onBack = {
                     showRecipeRecommendations = false
-                    showIngredientResult = true
+                    showScanOverlay = true
+                },
+                onRecipeClick = { recipe ->
+                    addToHistory(recipe, context)
+                    navController.navigate("recipe_detail/${recipe.id}")
                 }
             )
         }
@@ -841,193 +922,128 @@ fun HomeScreen(navController: NavController) {
     }
 }
 
-// ==========================================
-// KODE PENDUKUNG (INI YANG TADI HILANG)
-// ==========================================
-
-@Composable
-fun MenuButton(icon: ImageVector, color: Color, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(60.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(color)
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(30.dp), tint = Color.Black)
-    }
-}
-
-@Composable
-fun FoodCard(recipe: Recipe) {
-    val context = LocalContext.current
+// --- FUNGSI BANTUAN ---
+fun addToHistory(recipe: Recipe, context: android.content.Context) {
     val db = FirebaseFirestore.getInstance()
-    val auth = FirebaseAuth.getInstance()
-    val currentUser = auth.currentUser
-
-    var isSaved by remember { mutableStateOf(false) }
-
-    // Cek apakah resep sudah disimpan
-    LaunchedEffect(currentUser, recipe.id) {
-        if (currentUser != null) {
-            db.collection("users").document(currentUser.uid)
-                .collection("saved_recipes")
-                .document(recipe.id)
-                .get()
-                .addOnSuccessListener { document ->
-                    if (document.exists()) {
-                        isSaved = true
-                    }
-                }
+    val currentUser = FirebaseAuth.getInstance().currentUser
+    if (currentUser != null) {
+        val imageName = try {
+            context.resources.getResourceEntryName(recipe.imageUrl)
+        } catch (e: Exception) {
+            "snapcook_logo"
         }
-    }
 
-    Card(
-        modifier = Modifier.width(160.dp).height(220.dp),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White)
-    ) {
-        Column {
-            Box(modifier = Modifier.height(120.dp).fillMaxWidth().background(Color.Gray)) {
-                Image(
-                    painter = painterResource(id = recipe.imageUrl),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+        val historyData = hashMapOf(
+            "recipeId" to recipe.id,
+            "title" to recipe.title,
+            "calories" to recipe.calories,
+            "imageUrl" to imageName,
+            "timestamp" to com.google.firebase.Timestamp.now()
+        )
 
-                IconButton(
-                    onClick = {
-                        if (currentUser != null) {
-                            val docRef = db.collection("users").document(currentUser.uid)
-                                .collection("saved_recipes").document(recipe.id)
-
-                            if (isSaved) {
-                                docRef.delete().addOnSuccessListener {
-                                    isSaved = false
-                                    Toast.makeText(context, "Dihapus dari simpanan", Toast.LENGTH_SHORT).show()
-                                }
-                            } else {
-                                // --- TRIK RAHASIA: MENGAMBIL NAMA FILE DARI ID GAMBAR ---
-                                // Kita ubah ID (Angka) kembali menjadi Nama (String "sup_jagung")
-                                val imageName = try {
-                                    context.resources.getResourceEntryName(recipe.imageUrl)
-                                } catch (e: Exception) {
-                                    "snapcook_logo"
-                                }
-
-                                val data = hashMapOf(
-                                    "id" to recipe.id,
-                                    "title" to recipe.title,
-                                    "calories" to recipe.calories,
-                                    "description" to recipe.description,
-                                    // PERBAIKAN: Gunakan nama file asli yang didapat di atas
-                                    "imageUrl" to imageName
-                                )
-                                docRef.set(data).addOnSuccessListener {
-                                    isSaved = true
-                                    Toast.makeText(context, "Disimpan!", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        } else {
-                            Toast.makeText(context, "Silakan login terlebih dahulu", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                        contentDescription = "Save",
-                        tint = if (isSaved) Color(0xFFFFC107) else Color.White
-                    )
-                }
-            }
-
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(recipe.title, fontWeight = FontWeight.Bold, color = Color.Black, maxLines = 1, fontSize = 14.sp)
-                Text(recipe.calories, fontSize = 12.sp, color = Color.Gray)
-            }
-        }
+        db.collection("users").document(currentUser.uid)
+            .collection("scan_history")
+            .add(historyData)
     }
 }
 
+// --- SCAN UI ---
 @Composable
-fun IngredientResultOverlay(
-    ingredients: List<String>,
-    onDismiss: () -> Unit,
-    onGetRecommendation: () -> Unit
+fun ScanResultOverlay(
+    detectedItem: String,
+    currentBasket: List<String>,
+    onAddItem: () -> Unit,
+    onRemoveItem: (String) -> Unit,
+    onScanAgain: () -> Unit,
+    onGetRecommendation: () -> Unit,
+    onDismiss: () -> Unit
 ) {
-    Box(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF990000))
-    ) {
-        Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-            IconButton(onClick = onDismiss) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.Black, modifier = Modifier.size(32.dp))
-            }
-            Spacer(modifier = Modifier.height(24.dp))
-            Text("List Of Ingredients", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Spacer(modifier = Modifier.height(24.dp))
-
-            if (ingredients.isEmpty()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.SearchOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(64.dp))
-                        Text(
-                            "Tidak ada bahan dikenal.\nCoba foto lebih jelas.",
-                            color = Color.White,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            } else {
-                LazyColumn(modifier = Modifier.weight(1f)) {
-                    items(ingredients) { item ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(Color(0xFFFFC107))
-                                .padding(16.dp)
-                        ) {
-                            Text(item, color = Color.Black, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            Button(
-                onClick = { if (ingredients.isNotEmpty()) onGetRecommendation() else onDismiss() },
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-                shape = RoundedCornerShape(28.dp)
-            ) {
-                Text(
-                    if (ingredients.isEmpty()) "Coba Lagi" else "Recommendation",
-                    color = Color(0xFF990000),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun RecipeRecommendationOverlay(recipes: List<Recipe>, onBack: () -> Unit) {
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF990000))) {
         Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.Black, modifier = Modifier.size(32.dp))
+                IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White) }
+                Text("Hasil Scan", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("AI Mendeteksi:", fontSize = 14.sp, color = Color.Gray)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(detectedItem, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                    Spacer(modifier = Modifier.height(16.dp))
+                    if (detectedItem != "Tidak Dikenal" && detectedItem != "Gagal Deteksi") {
+                        Button(onClick = onAddItem, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC107)), modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Add, contentDescription = null, tint = Color.Black)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Masukkan ke Keranjang", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Text("Coba foto ulang.", color = Color.Red, fontSize = 12.sp)
+                    }
                 }
-                Text("Resep dari AI", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(start = 8.dp))
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+            Text("Keranjang Bahan:", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Spacer(modifier = Modifier.height(8.dp))
+
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                items(currentBasket) { item ->
+                    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF752828))) {
+                        Row(modifier = Modifier.padding(12.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFFFFC107))
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(item, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            }
+                            IconButton(onClick = { onRemoveItem(item) }, modifier = Modifier.size(24.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Hapus", tint = Color.Red)
+                            }
+                        }
+                    }
+                }
+                if (currentBasket.isEmpty()) item { Text("Belum ada bahan.", color = Color.LightGray) }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Button(onClick = onScanAgain, modifier = Modifier.weight(1f).height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.Gray)) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Color.White)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Foto Lagi", color = Color.White)
+                }
+                Button(onClick = onGetRecommendation, enabled = currentBasket.isNotEmpty(), modifier = Modifier.weight(1f).height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.White)) {
+                    Text("Cari Resep", color = Color(0xFF990000), fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+// --- RECOMMENDATION OVERLAY ---
+@Composable
+fun RecipeRecommendationOverlay(
+    recipes: List<Recipe>,
+    onBack: () -> Unit,
+    onRecipeClick: (Recipe) -> Unit
+) {
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF990000))) {
+        Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(32.dp)) }
+                Text("Resep Cocok Untukmu", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(start = 8.dp))
             }
             Spacer(modifier = Modifier.height(16.dp))
 
             if (recipes.isEmpty()) {
-                Text("Belum ada resep yang cocok.", color = Color.White)
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.SearchOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(64.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text("Tidak ada resep yang cocok\ndengan kombinasi bahan ini.", color = Color.White, textAlign = TextAlign.Center, fontSize = 16.sp)
+                    }
+                }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     items(recipes) { recipe ->
@@ -1035,7 +1051,8 @@ fun RecipeRecommendationOverlay(recipes: List<Recipe>, onBack: () -> Unit) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White) // Tambahkan background putih agar terlihat
+                                .background(Color.White)
+                                .clickable { onRecipeClick(recipe) }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1043,15 +1060,13 @@ fun RecipeRecommendationOverlay(recipes: List<Recipe>, onBack: () -> Unit) {
                                 painter = painterResource(id = recipe.imageUrl),
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(80.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.Gray)
+                                modifier = Modifier.size(80.dp).clip(RoundedCornerShape(12.dp)).background(Color.Gray)
                             )
                             Spacer(modifier = Modifier.width(16.dp))
                             Column {
                                 Text(recipe.title, color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                 Text(recipe.calories, color = Color.Gray, fontSize = 14.sp)
+                                Text("Bahan cocok!", color = Color(0xFF4CAF50), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1061,41 +1076,62 @@ fun RecipeRecommendationOverlay(recipes: List<Recipe>, onBack: () -> Unit) {
     }
 }
 
+// ... (PROFILE OVERLAY & MENU BUTTON) ...
 @Composable
-fun ProfileOverlay(
-    onDismiss: () -> Unit,
-    onLogout: () -> Unit
-) {
+fun MenuButton(icon: ImageVector, color: Color, onClick: () -> Unit) {
+    Box(modifier = Modifier.size(60.dp).clip(RoundedCornerShape(16.dp)).background(color).clickable { onClick() }, contentAlignment = Alignment.Center) {
+        Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(30.dp), tint = Color.Black)
+    }
+}
+
+@Composable
+fun ProfileOverlay(onDismiss: () -> Unit, onLogout: () -> Unit) {
     val auth = FirebaseAuth.getInstance()
     val firestore = FirebaseFirestore.getInstance()
     val currentUser = auth.currentUser
     var username by remember { mutableStateOf("Loading...") }
     var email by remember { mutableStateOf(currentUser?.email ?: "") }
+    LaunchedEffect(currentUser) { currentUser?.uid?.let { uid -> firestore.collection("users").document(uid).get().addOnSuccessListener { document -> if (document != null && document.exists()) username = document.getString("username") ?: "User" } } }
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).clickable { onDismiss() }, contentAlignment = Alignment.TopCenter) { Card(modifier = Modifier.fillMaxWidth(0.9f).fillMaxHeight(0.6f).padding(top = 50.dp).clickable(enabled = false) {}, shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF686868))) { Box(modifier = Modifier.fillMaxSize().padding(16.dp)) { IconButton(onClick = { onDismiss() }, modifier = Modifier.align(Alignment.TopStart)) { Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White) }; Column(modifier = Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(70.dp), tint = Color.Black); Spacer(modifier = Modifier.height(24.dp)); Text(username, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White); Text(email, color = Color.White, fontSize = 14.sp) }; Row(modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).clickable { onLogout() }, verticalAlignment = Alignment.CenterVertically) { Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = Color.White); Text("Log out", color = Color.White, fontWeight = FontWeight.Bold) } } } }
+}
 
-    LaunchedEffect(currentUser) {
-        currentUser?.uid?.let { uid ->
-            firestore.collection("users").document(uid).get().addOnSuccessListener { document ->
-                if (document != null && document.exists()) username = document.getString("username") ?: "User"
-            }
-        }
-    }
+@Composable
+fun FoodCard(recipe: Recipe, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val db = FirebaseFirestore.getInstance()
+    val auth = FirebaseAuth.getInstance()
+    val currentUser = auth.currentUser
+    var isSaved by remember { mutableStateOf(false) }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).clickable { onDismiss() }, contentAlignment = Alignment.TopCenter) {
-        Card(modifier = Modifier.fillMaxWidth(0.9f).fillMaxHeight(0.6f).padding(top = 50.dp).clickable(enabled = false) {}, shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF686868))) {
-            Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                IconButton(onClick = { onDismiss() }, modifier = Modifier.align(Alignment.TopStart)) {
-                    Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-                }
-                Column(modifier = Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(70.dp), tint = Color.Black)
-                    Spacer(modifier = Modifier.height(24.dp))
-                    Text(username, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text(email, color = Color.White, fontSize = 14.sp)
-                }
-                Row(modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).clickable { onLogout() }, verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = Color.White); Text("Log out", color = Color.White, fontWeight = FontWeight.Bold)
+    LaunchedEffect(currentUser, recipe.id) { if (currentUser != null) { db.collection("users").document(currentUser.uid).collection("saved_recipes").document(recipe.id).get().addOnSuccessListener { if (it.exists()) isSaved = true } } }
+
+    Card(
+        modifier = Modifier
+            .width(160.dp)
+            .height(220.dp)
+            .clickable { onClick() },
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White)
+    ) {
+        Column {
+            Box(modifier = Modifier.height(120.dp).fillMaxWidth().background(Color.Gray)) {
+                Image(painter = painterResource(id = recipe.imageUrl), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                IconButton(onClick = {
+                    if (currentUser != null) {
+                        val docRef = db.collection("users").document(currentUser.uid).collection("saved_recipes").document(recipe.id)
+                        if (isSaved) {
+                            docRef.delete().addOnSuccessListener { isSaved = false; Toast.makeText(context, "Dihapus", Toast.LENGTH_SHORT).show() }
+                        } else {
+                            val imageName = try { context.resources.getResourceEntryName(recipe.imageUrl) } catch (e: Exception) { "snapcook_logo" }
+                            val data = hashMapOf("id" to recipe.id, "title" to recipe.title, "calories" to recipe.calories, "description" to recipe.description, "imageUrl" to imageName)
+                            docRef.set(data).addOnSuccessListener { isSaved = true; Toast.makeText(context, "Disimpan!", Toast.LENGTH_SHORT).show() }
+                        }
+                    }
+                }, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                    Icon(imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, contentDescription = "Save", tint = if (isSaved) Color(0xFFFFC107) else Color.White)
                 }
             }
+            Column(modifier = Modifier.padding(12.dp)) { Text(recipe.title, fontWeight = FontWeight.Bold, color = Color.Black, maxLines = 1, fontSize = 14.sp); Text(recipe.calories, fontSize = 12.sp, color = Color.Gray) }
         }
     }
 }

@@ -171,8 +171,6 @@
 //}
 
 
-
-
 package com.example.snapcook
 
 import android.os.Bundle
@@ -241,20 +239,32 @@ fun SnapcookAppNavigation() {
             ProfileScreen(navController = navController)
         }
 
-        composable("recipe_list") {
-            RecipeListScreen(navController = navController, autoFocusSearch = false)
+        composable("history") {
+            HistoryScreen(navController = navController)
         }
 
-        // --- TAMBAHAN BARU: Route untuk Detail Resep ---
-        // Ini menangkap ID yang dikirim (misal: recipe_detail/resep123)
+        // --- UPDATE PENTING: Route Recipe List untuk Search ---
+        // Diubah agar bisa menerima parameter ?autoFocus=true
+        composable(
+            route = "recipe_list?autoFocus={autoFocus}",
+            arguments = listOf(
+                navArgument("autoFocus") {
+                    type = NavType.BoolType
+                    defaultValue = false // Defaultnya false (tidak langsung buka keyboard)
+                }
+            )
+        ) { backStackEntry ->
+            val autoFocus = backStackEntry.arguments?.getBoolean("autoFocus") ?: false
+            RecipeListScreen(navController = navController, autoFocusSearch = autoFocus)
+        }
+
+        // Route Detail Resep
         composable(
             route = "recipe_detail/{recipeId}",
             arguments = listOf(navArgument("recipeId") { type = NavType.StringType })
         ) { backStackEntry ->
-            // Ambil ID dari argumen navigasi
             val recipeId = backStackEntry.arguments?.getString("recipeId")
             if (recipeId != null) {
-                // Panggil Layar Detail
                 RecipeDetailScreen(navController = navController, recipeId = recipeId)
             }
         }
